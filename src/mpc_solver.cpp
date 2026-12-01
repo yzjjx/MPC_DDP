@@ -1,6 +1,6 @@
 #include "mpc_solver.h"
 
-#include "cost_ffun.h"
+#include "cost_fun.h"
 #include "nonlcon.h"
 
 #include <crocoddyl/core/action-base.hpp>
@@ -26,28 +26,18 @@ constexpr double kConstraintTolerance = 1e-6;
 constexpr std::size_t kDdpIterations = 60;
 constexpr int kConstraintIterations = 12;
 
-class ScopedTimer {
-public:
-    explicit ScopedTimer(TimingMetric& metric) : metric_(metric) {}
-    ScopedTimer(const ScopedTimer&) = delete;
-    ScopedTimer& operator=(const ScopedTimer&) = delete;
-    ~ScopedTimer()
-    {
-        metric_.elapsed += std::chrono::steady_clock::now() - start_;
-        ++metric_.calls;
-    }
-
-private:
-    TimingMetric& metric_;
-    const std::chrono::steady_clock::time_point start_ = std::chrono::steady_clock::now();
-};
-
 class TimedDdp final : public crocoddyl::SolverDDP {
 public:
     TimedDdp(const std::shared_ptr<crocoddyl::ShootingProblem>& problem, MpcTiming& timing)
         : crocoddyl::SolverDDP(problem), timing_(timing) {}
 
 private:
+    double calcDiff() override
+    {
+        const ScopedTimer timer(timing_.linearization);
+        return crocoddyl::SolverDDP::calcDiff();
+    }
+
     void forwardPass(double step_length) override
     {
         const ScopedTimer timer(timing_.forward_pass);
@@ -66,9 +56,9 @@ private:
 class RunningAction final : public crocoddyl::ActionModelAbstract {
 public:
     RunningAction(const StateModel& state, ControlDynamics& dynamics, const State& reference,
-                  const JointVector& effort_limit, MpcTiming& timing)
+                  const JointVector& effort_limit, const TrackingQ& Q, MpcTiming& timing)
         : crocoddyl::ActionModelAbstract(state, kJoints, 0, kInequalities), dynamics_(dynamics),
-          reference_(reference), effort_limit_(effort_limit), timing_(timing)
+          reference_(reference), effort_limit_(effort_limit), Q_(Q), timing_(timing)
     {
         set_g_ub(ConstraintVector::Zero());
     }
@@ -91,10 +81,10 @@ public:
         const ConstraintVector shifted = shiftedMultipliers(constraints.g);
         {
             const ScopedTimer timer(timing_.integration_step);
-            data->xnext = dynamics_.step(state, torque);
+            data->xnext = dynamics_.step(state, torque, timing_);
         }
         data->g = constraints.g;
-        data->cost = cost_ffun(state, torque, reference_)
+        data->cost = cost_ffun(state, torque, reference_, Q_)
                    + (shifted.squaredNorm() - multipliers_.squaredNorm()) / (2.0 * penalty_);
     }
 
@@ -104,7 +94,8 @@ public:
         const JointVector torque = u;
         {
             const ScopedTimer timer(timing_.dynamics_jacobian);
-            const auto acceleration = dynamics_.accelerationJacobian(state.head<kStateDim>(), torque);
+            const auto acceleration = dynamics_.accelerationJacobian(state.head<kStateDim>(), torque, timing_);
+            const ScopedTimer assembly(timing_.fx_fu_assembly);
             data->Fx.setZero();
             data->Fx.topLeftCorner<kStateDim, kStateDim>().setIdentity();
             data->Fx.block<kJoints, kJoints>(0, kJoints).diagonal().setConstant(kStep);
@@ -122,13 +113,13 @@ public:
         ConstraintVector shifted;
         {
             const ScopedTimer timer(timing_.cost_gradient);
-            cost_ffun_gradient(state, torque, reference_, data->Lx, data->Lu);
+            cost_ffun_gradient(state, torque, reference_, Q_, data->Lx, data->Lu);
             shifted = shiftedMultipliers(nonlcon(torque, effort_limit_).g);
             data->Lu.noalias() += jacobian.transpose() * shifted;
         }
         {
             const ScopedTimer timer(timing_.cost_hessian);
-            cost_ffun_hessian(data->Lxx, data->Lxu, data->Luu);
+            cost_ffun_hessian(Q_, data->Lxx, data->Lxu, data->Luu);
             const ConstraintVector curvature = penalty_ * (shifted.array() > 0.0).cast<double>().matrix();
             data->Luu.noalias() += jacobian.transpose() * curvature.asDiagonal() * jacobian;
         }
@@ -143,6 +134,7 @@ private:
     ControlDynamics& dynamics_;
     State reference_;
     JointVector effort_limit_;
+    const TrackingQ& Q_;
     MpcTiming& timing_;
     ConstraintVector multipliers_ = ConstraintVector::Zero();
     double penalty_ = 0.1;
@@ -150,8 +142,8 @@ private:
 
 class TerminalAction final : public crocoddyl::ActionModelAbstract {
 public:
-    TerminalAction(const StateModel& state, const State& reference, MpcTiming& timing)
-        : crocoddyl::ActionModelAbstract(state, 0), reference_(reference), timing_(timing)
+    TerminalAction(const StateModel& state, const State& reference, const TrackingQ& Q, MpcTiming& timing)
+        : crocoddyl::ActionModelAbstract(state, 0), reference_(reference), Q_(Q), timing_(timing)
     {
     }
 
@@ -159,30 +151,35 @@ public:
 
     void calc(const ActionData& data, const VectorRef& x, const VectorRef&) override
     {
-        data->cost = cost_ffun(x, reference_);
+        data->cost = cost_ffun(x, reference_, Q_);
     }
 
     void calcDiff(const ActionData& data, const VectorRef& x, const VectorRef&) override
     {
         {
             const ScopedTimer timer(timing_.cost_gradient);
-            cost_ffun_gradient(x, reference_, data->Lx);
+            cost_ffun_gradient(x, reference_, Q_, data->Lx);
         }
         const ScopedTimer timer(timing_.cost_hessian);
-        cost_ffun_hessian(data->Lxx);
+        cost_ffun_hessian(Q_, data->Lxx);
     }
 
 private:
     State reference_;
+    const TrackingQ& Q_;
     MpcTiming& timing_;
 };
 
 }  // namespace
 
-MpcSolver::MpcSolver(const std::string& urdf) : dynamics_(urdf), effort_limit_(dynamics_.effortLimits())
+MpcSolver::MpcSolver(const std::string& urdf, const TrackingQ& tracking_q)
+    : dynamics_(urdf), effort_limit_(dynamics_.effortLimits()), tracking_q_(tracking_q)
 {
     if (!effort_limit_.allFinite() || effort_limit_.minCoeff() <= kConstraintTolerance) {
         throw std::invalid_argument("Invalid Franka torque limits in the URDF");
+    }
+    if (!tracking_q_.diagonal().allFinite() || tracking_q_.diagonal().minCoeff() < 0.0) {
+        throw std::invalid_argument("Q weights must be finite and nonnegative");
     }
 }
 
@@ -213,17 +210,23 @@ JointVector MpcSolver::solve(double time, const State& measured, const JointVect
 
     AugmentedState initial;
     initial << measured, previous_torque;
+    const auto setup_start = TimingMetric::Clock::now();
     const auto state = std::make_shared<crocoddyl::StateVector>(kAugmentedDim);
     std::vector<std::shared_ptr<RunningAction>> stages;
     stages.reserve(kIntervals);
     for (int k = 0; k < kIntervals; ++k) {
-        stages.push_back(std::make_shared<RunningAction>(state, dynamics_, reference.row(k).transpose(), limit, timing_));
+        stages.push_back(std::make_shared<RunningAction>(state, dynamics_, reference.row(k).transpose(),
+                                                         limit, tracking_q_, timing_));
     }
     const std::vector<std::shared_ptr<crocoddyl::ActionModelAbstract>> models(stages.begin(), stages.end());
-    const auto terminal = std::make_shared<TerminalAction>(state, reference.bottomRows<1>().transpose(), timing_);
+    const auto terminal = std::make_shared<TerminalAction>(state, reference.bottomRows<1>().transpose(),
+                                                           tracking_q_, timing_);
     const auto problem = std::make_shared<crocoddyl::ShootingProblem>(initial, models, terminal);
+    // All nodes share Pinocchio data and the per-cycle timers.
+    if (problem->get_nthreads() > 1) problem->set_nthreads(1);
     TimedDdp ddp(problem, timing_);
     ddp.set_th_stop(1e-12);
+    timing_.problem_setup.recordSince(setup_start);
     const auto rollout = [&] {
         const ScopedTimer timer(timing_.explicit_rollout);
         return problem->rollout_us(controls);
@@ -261,12 +264,12 @@ JointVector MpcSolver::solve(double time, const State& measured, const JointVect
     next.time = time;
     next.converged = converged;
     next.constraint_violation = 0.0;
-    next.cost = cost_ffun(states.back(), reference.bottomRows<1>().transpose());
+    next.cost = cost_ffun(states.back(), reference.bottomRows<1>().transpose(), tracking_q_);
     for (int k = 0; k < kIntervals; ++k) {
         const JointVector torque = controls[k];
         next.constraint_violation = std::max(next.constraint_violation, nonlcon(torque, effort_limit_).g.maxCoeff());
         next.torque.row(k) = torque.transpose();
-        next.cost += cost_ffun(states[k], torque, reference.row(k).transpose());
+        next.cost += cost_ffun(states[k], torque, reference.row(k).transpose(), tracking_q_);
     }
     for (int k = 0; k < kNodes; ++k) {
         next.states.row(k) = states[k].head<kStateDim>().transpose();

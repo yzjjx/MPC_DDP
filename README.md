@@ -16,22 +16,135 @@
 
 #### 2s预测时域 41节点
 
+<div align="center">
+    <img src="fig\2_41_position_tracking.png">
+    <br>
+</div>
+
+<div align="center">
+    <img src="fig\2_41_position_error.png">
+    <br>
+</div>
+
 #### 2s预测时域 81节点
+
+<div align="center">
+    <img src="fig\2_81_position_tracking.png">
+    <br>
+</div>
+
+<div align="center">
+    <img src="fig\2_81_position_error.png">
+    <br>
+</div>
 
 #### 2s预测时域 101节点
 
-### 2 动力学加入摩擦
+<div align="center">
+    <img src="fig\2_101_position_tracking.png">
+    <br>
+</div>
 
-#### 动力学不加摩擦
+<div align="center">
+    <img src="fig\2_101_position_error.png">
+    <br>
+</div>
+
+### 2 动力学有无摩擦
+
+<div align="center">
+    <img src="fig/2_81_position_tracking.png" alt="81 节点不加摩擦的位置跟踪">
+    <br>
+</div>
+
+<div align="center">
+    <img src="fig/2_81_position_error.png" alt="81 节点不加摩擦的位置误差">
+    <br>
+</div>
+
+<div align="center">
+    <img src="fig/2_101_position_tracking.png" alt="101 节点不加摩擦的位置跟踪">
+    <br>
+</div>
+
+<div align="center">
+    <img src="fig/2_101_position_error.png" alt="101 节点不加摩擦的位置误差">
+    <br>
+</div>
 
 #### 动力学加入摩擦
 
+<div align="center">
+    <img src="fig/2_81_add_fic_position_tracking.png" alt="81 节点加入摩擦的位置跟踪">
+    <br>
+</div>
+
+<div align="center">
+    <img src="fig/2_81_add_fic_position_error.png" alt="81 节点加入摩擦的位置误差">
+    <br>
+</div>
+
+<div align="center">
+    <img src="fig/2_101_add_fic_position_tracking.png" alt="101 节点加入摩擦的位置跟踪">
+    <br>
+</div>
+
+<div align="center">
+    <img src="fig/2_101_add_fic_position_error.png" alt="101 节点加入摩擦的位置误差">
+    <br>
+</div>
+
 ### 3 积分方法更换
+
+#### 41节点单重打靶
 
 #### 显式欧拉
 
-#### 隐式欧拉
+<div align="center">
+    <img src="fig\2_41_position_error.png">
+    <br>
+</div>
 
-#### 梯形法
+<div align="center">
+    <img src="fig\2_41_position_tracking.png">
+    <br>
+</div>
 
 #### RK4
+
+<div align="center">
+    <img src="fig\2_41_RK4_position_error.png">
+    <br>
+</div>
+
+<div align="center">
+    <img src="fig\2_41_RK4_position_tracking.png">
+    <br>
+</div>
+
+#### 81节点单重打靶
+
+#### 显式欧拉
+
+<div align="center">
+    <img src="fig\2_81_position_error.png">
+    <br>
+</div>
+
+<div align="center">
+    <img src="fig\2_81_position_tracking.png">
+    <br>
+</div>
+
+#### RK4
+
+<div align="center">
+    <img src="fig\2_81_RK4_position_error.png">
+    <br>
+</div>
+
+<div align="center">
+    <img src="fig\2_81_RK4_position_tracking.png">
+    <br>
+</div>
+

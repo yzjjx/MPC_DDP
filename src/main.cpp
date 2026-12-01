@@ -1,4 +1,5 @@
 #include "mpc_solver.h"
+#include "cost_fun.h"
 #include "examples_common.h"
 
 #include <franka/exception.h>
@@ -320,6 +321,12 @@ void writeTimings(const fs::path& output, const std::vector<CycleTiming>& timing
         std::pair{"constraint_jacobian", &MpcTiming::constraint_jacobian},
         std::pair{"cost_gradient", &MpcTiming::cost_gradient},
         std::pair{"cost_hessian", &MpcTiming::cost_hessian},
+        std::pair{"problem_setup", &MpcTiming::problem_setup},
+        std::pair{"ddp_linearization", &MpcTiming::linearization},
+        std::pair{"cpu_aba", &MpcTiming::aba},
+        std::pair{"cpu_euler_update", &MpcTiming::euler_update},
+        std::pair{"cpu_aba_derivatives", &MpcTiming::aba_derivatives},
+        std::pair{"cpu_fx_fu_assembly", &MpcTiming::fx_fu_assembly},
     };
     std::ofstream file;
     file.exceptions(std::ios::failbit | std::ios::badbit);
@@ -460,7 +467,9 @@ int main(int argc, char** argv)
         fs::create_directories(timing_directory);
         const auto timing_output = timing_directory / (run_name + "_timing.txt");
         const auto fault_output = timing_directory / (run_name + "_fault.txt");
-        franka_mpc::MpcSolver solver(urdf.string());
+        const auto& Q = franka_mpc::kTrackingQ;
+        franka_mpc::MpcSolver solver(urdf.string(), Q);
+        std::cout << "Tracking Q diagonal [q1..q7, dq1..dq7]: " << Q.diagonal().transpose() << '\n';
         // Generate the RNEA torque seed before connecting to the robot.
         const auto reference_torques = precomputeRneaTorqueGuess(path, solver);
         std::vector<Sample> measured;

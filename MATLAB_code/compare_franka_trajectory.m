@@ -9,7 +9,7 @@ if nargin < 1
     referenceFile = fullfile(projectDir, 'Traj_in', 'circle_R200.txt');
 end
 if nargin < 2
-    measuredFile = fullfile(projectDir, 'Traj_out', '2_101_normal_xeu.txt');
+    measuredFile = fullfile(projectDir, 'Traj_out', '2_41_RK4.txt');
 end
 [~, runName] = fileparts(measuredFile);
 if nargin < 3

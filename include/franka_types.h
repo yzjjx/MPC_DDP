@@ -13,6 +13,7 @@ inline constexpr double kStep = 0.002;  // Seconds per interval.
 
 using JointVector = Eigen::Matrix<double, kJoints, 1>;
 using State = Eigen::Matrix<double, kStateDim, 1>;
+using TrackingQ = Eigen::DiagonalMatrix<double, kStateDim>;  // q1..q7, dq1..dq7
 using AugmentedState = Eigen::Matrix<double, kAugmentedDim, 1>;
 using ReferenceWindow = Eigen::Matrix<double, kNodes, kStateDim>;
 using TorqueWindow = Eigen::Matrix<double, kIntervals, kJoints>;

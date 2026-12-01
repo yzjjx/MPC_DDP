@@ -2,21 +2,9 @@
 
 #include "Control_Dynamics.h"
 
-#include <chrono>
-#include <cstddef>
 #include <optional>
 
 namespace franka_mpc {
-
-struct TimingMetric {
-    std::chrono::steady_clock::duration elapsed{};
-    std::size_t calls = 0;
-};
-
-struct MpcTiming {
-    TimingMetric total, ddp, explicit_rollout, forward_pass, backward_pass;
-    TimingMetric integration_step, dynamics_jacobian, constraint_jacobian, cost_gradient, cost_hessian;
-};
 
 struct MpcResult {
     ReferenceWindow states;  // Predicted [q, dq], starting with the measurement.
@@ -29,7 +17,7 @@ struct MpcResult {
 
 class MpcSolver {
 public:
-    explicit MpcSolver(const std::string& urdf);
+    MpcSolver(const std::string& urdf, const TrackingQ& tracking_q);
 
     // Return the first torque in the plan. Each reference row is [q_ref, dq_ref].
     JointVector solve(double time, const State& measured, const JointVector& previous_torque,
@@ -41,6 +29,7 @@ public:
 private:
     ControlDynamics dynamics_;
     JointVector effort_limit_;
+    TrackingQ tracking_q_;
     std::optional<MpcResult> result_;
     MpcTiming timing_;
 };

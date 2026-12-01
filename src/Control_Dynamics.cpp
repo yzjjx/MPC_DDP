@@ -26,20 +26,26 @@ ControlDynamics::ControlDynamics(const std::string& urdf) : model_(loadModel(urd
 {
 }
 
-AugmentedState ControlDynamics::step(const AugmentedState& x, const JointVector& u)
+AugmentedState ControlDynamics::step(const AugmentedState& x, const JointVector& u, MpcTiming& timing)
 {
     const auto q = x.head<kJoints>();
     const auto dq = x.segment<kJoints>(kJoints);
-    const JointVector ddq = pinocchio::aba(model_, data_, q, dq, u);
+    const auto aba_start = TimingMetric::Clock::now();
+    const auto& ddq = pinocchio::aba(model_, data_, q, dq, u);
+    timing.aba.recordSince(aba_start);
     AugmentedState next;
+    const ScopedTimer timer(timing.euler_update);
     next << q + kStep * dq, dq + kStep * ddq, u;
     return next;
 }
 
-ControlDynamics::AccelerationJacobian ControlDynamics::accelerationJacobian(const State& x,
-                                                                             const JointVector& u)
+ControlDynamics::AccelerationJacobian ControlDynamics::accelerationJacobian(
+    const State& x, const JointVector& u, MpcTiming& timing)
 {
-    pinocchio::computeABADerivatives(model_, data_, x.head<kJoints>(), x.tail<kJoints>(), u);
+    {
+        const ScopedTimer timer(timing.aba_derivatives);
+        pinocchio::computeABADerivatives(model_, data_, x.head<kJoints>(), x.tail<kJoints>(), u);
+    }
     AccelerationJacobian jacobian;
     jacobian.leftCols<kJoints>() = data_.ddq_dq;
     jacobian.middleCols<kJoints>(kJoints) = data_.ddq_dv;
