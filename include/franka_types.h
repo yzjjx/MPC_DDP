@@ -7,9 +7,9 @@ namespace franka_mpc {
 inline constexpr int kJoints = 7;
 inline constexpr int kStateDim = 2 * kJoints;
 inline constexpr int kAugmentedDim = kStateDim + kJoints;
-inline constexpr int kNodes = 80;
+inline constexpr int kNodes = 81;
 inline constexpr int kIntervals = kNodes - 1;
-inline constexpr double kStep = 0.15 / kIntervals;
+inline constexpr double kStep = 0.002;  // Seconds per interval.
 
 using JointVector = Eigen::Matrix<double, kJoints, 1>;
 using State = Eigen::Matrix<double, kStateDim, 1>;

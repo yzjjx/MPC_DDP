@@ -75,10 +75,10 @@ std::vector<Sample> readTrajectory(const fs::path& path)
 
 struct TrajectoryReference {
     ReferenceWindow states;
-    TorqueWindow tau;
+    TorqueWindow torque_guess;
 };
 
-std::vector<JointVector> precomputeReferenceTorques(const std::vector<Sample>& path, MpcSolver& solver)
+std::vector<JointVector> precomputeRneaTorqueGuess(const std::vector<Sample>& path, MpcSolver& solver)
 {
     std::vector<JointVector> torques;
     torques.reserve(path.size());
@@ -116,7 +116,7 @@ TrajectoryReference referenceAt(const std::vector<Sample>& path,
         if (t > path.back().time) {
             reference.states.row(k).head<kJoints>() = Eigen::Map<const JointVector>(path.back().q.data()).transpose();
             reference.states.row(k).tail<kJoints>().setZero();
-            if (k < kIntervals) reference.tau.row(k).setZero();
+            if (k < kIntervals) reference.torque_guess.row(k).setZero();
             continue;
         }
         auto right = std::lower_bound(path.begin() + 1, path.end(), t,
@@ -125,7 +125,7 @@ TrajectoryReference referenceAt(const std::vector<Sample>& path,
         const double a = (t - left.time) / (right->time - left.time);
         if (k < kIntervals) {
             const auto index = right - path.begin();
-            reference.tau.row(k) = ((1.0 - a) * torques[index - 1] + a * torques[index]).transpose();
+            reference.torque_guess.row(k) = ((1.0 - a) * torques[index - 1] + a * torques[index]).transpose();
         }
         for (int j = 0; j < kJoints; ++j) {
             reference.states(k, j) = left.q[j] + a * (right->q[j] - left.q[j]);
@@ -138,6 +138,12 @@ TrajectoryReference referenceAt(const std::vector<Sample>& path,
 struct Command {
     Clock::time_point sample_time;
     JointVector torque;
+    std::size_t cycle;
+};
+
+struct AppliedCommand {
+    std::size_t cycle;
+    Clock::time_point time;
 };
 
 struct SolverSample {
@@ -158,6 +164,7 @@ struct CycleTiming {
 void track(franka::Robot& robot, MpcSolver& solver, const std::vector<Sample>& path,
            const std::vector<JointVector>& torques,
            std::vector<Sample>& measured, std::vector<CycleTiming>& timings,
+           std::vector<AppliedCommand>& applied,
            std::optional<double>& tracking_origin_s)
 {
     const auto initial = robot.readOnce();
@@ -183,7 +190,7 @@ void track(franka::Robot& robot, MpcSolver& solver, const std::vector<Sample>& p
             const auto reference = referenceAt(path, torques, sample.time);
             solve_started = true;
             timing.requested_command_torque = solver.solve(sample.time, x, snapshot.previous_command_torque,
-                                                            reference.states, &reference.tau);
+                                                            reference.states, &reference.torque_guess);
             const auto& result = *solver.result();
             timing.cost = result.cost;
             timing.constraint_violation = result.constraint_violation;
@@ -194,7 +201,7 @@ void track(franka::Robot& robot, MpcSolver& solver, const std::vector<Sample>& p
                 if (timing.end - snapshot.received_at >= kMaxCommandAge) {
                     throw std::runtime_error("Crocoddyl MPC exceeded the 100 ms command age limit");
                 }
-                published = {snapshot.received_at, timing.requested_command_torque};
+                published = {snapshot.received_at, timing.requested_command_torque, timings.size()};
                 timing.published = true;
             }
         } catch (...) {
@@ -233,7 +240,8 @@ void track(franka::Robot& robot, MpcSolver& solver, const std::vector<Sample>& p
                     std::lock_guard lock(exchange);
                     snapshot = latest;
                 }
-                if (snapshot.state.time - last_solve < kStep) {
+                // Account for rounding when accumulating FCI periods in seconds.
+                if (snapshot.state.time - last_solve + 1e-9 < kStep) {
                     std::this_thread::sleep_for(std::chrono::milliseconds(1));
                     continue;
                 }
@@ -270,6 +278,10 @@ void track(franka::Robot& robot, MpcSolver& solver, const std::vector<Sample>& p
         if (failed.load() || stale)
             return franka::MotionFinished(franka::Torques(command));
 
+        // Record only the first FCI callback that uses each new MPC command.
+        if (applied.size() < applied.capacity() && (applied.empty() || applied.back().cycle != active.cycle)) {
+            applied.push_back({active.cycle, received_at});
+        }
         // MPC 已按 FCI 命令力矩求解，重力由机器人补偿。
         Eigen::Map<JointVector>(command.data()) = active.torque;
         franka::Torques torque(command);
@@ -294,7 +306,8 @@ void writeValues(std::ostream& file, const Values& values)
     for (double value : values) file << '\t' << value;
 }
 
-void writeTimings(const fs::path& output, const std::vector<CycleTiming>& timings)
+void writeTimings(const fs::path& output, const std::vector<CycleTiming>& timings,
+                  const std::vector<AppliedCommand>& applied)
 {
     constexpr std::array metrics{
         std::pair{"mpc_solve", &MpcTiming::total},
@@ -312,6 +325,7 @@ void writeTimings(const fs::path& output, const std::vector<CycleTiming>& timing
     file.exceptions(std::ios::failbit | std::ios::badbit);
     file.open(output);
     file << "cycle\tsource_time_s\tcycle_compute_ms\tcommand_age_ms\tupdate_period_ms\tcontrol_hz"
+            "\tcycle_total_ms\tmpc_control_hz"
             "\trollout_total_ms\trollout_total_calls";
     for (const auto& [name, member] : metrics) file << '\t' << name << "_ms\t" << name << "_calls";
     file << "\tcost\tconstraint_violation\tconverged\tpublished";
@@ -319,6 +333,7 @@ void writeTimings(const fs::path& output, const std::vector<CycleTiming>& timing
     writeJointColumns(file, "mpc_command_tau");
     file << '\n' << std::fixed << std::setprecision(9);
     std::optional<Clock::time_point> previous;
+    std::size_t applied_index = 0;
     for (std::size_t i = 0; i < timings.size(); ++i) {
         const auto& t = timings[i];
         file << i + 1 << '\t' << t.source_time << '\t' << Milliseconds(t.end - t.start).count()
@@ -326,6 +341,18 @@ void writeTimings(const fs::path& output, const std::vector<CycleTiming>& timing
         if (t.published && previous && t.end > *previous) {
             const double period_ms = Milliseconds(t.end - *previous).count();
             file << '\t' << period_ms << '\t' << 1000.0 / period_ms;
+        } else {
+            file << "\tnan\tnan";
+        }
+        double cycle_total_ms = std::numeric_limits<double>::quiet_NaN();
+        if (applied_index < applied.size() && applied[applied_index].cycle == i) {
+            if (applied_index > 0) {
+                cycle_total_ms = Milliseconds(applied[applied_index].time - applied[applied_index - 1].time).count();
+            }
+            ++applied_index;
+        }
+        if (cycle_total_ms > 0.0) {
+            file << '\t' << cycle_total_ms << '\t' << 1000.0 / cycle_total_ms;
         } else {
             file << "\tnan\tnan";
         }
@@ -434,10 +461,13 @@ int main(int argc, char** argv)
         const auto timing_output = timing_directory / (run_name + "_timing.txt");
         const auto fault_output = timing_directory / (run_name + "_fault.txt");
         franka_mpc::MpcSolver solver(urdf.string());
-        const auto reference_torques = precomputeReferenceTorques(path, solver);
+        // Generate the RNEA torque seed before connecting to the robot.
+        const auto reference_torques = precomputeRneaTorqueGuess(path, solver);
         std::vector<Sample> measured;
         std::vector<CycleTiming> timings;
         timings.reserve(static_cast<std::size_t>(std::ceil(path.back().time / franka_mpc::kStep)) + 1);
+        std::vector<AppliedCommand> applied;
+        applied.reserve(timings.capacity());
         // FCI 周期最短为 1 ms，提前分配整段记录的空间。
         measured.reserve(static_cast<std::size_t>(std::ceil(path.back().time * 1000)) + 3);
         std::exception_ptr control_error;
@@ -453,7 +483,7 @@ int main(int argc, char** argv)
             robot.control(movej);
             std::cout << "MoveJ finished, starting MPC tracking" << std::endl;
             phase = "MPC";
-            track(robot, solver, path, reference_torques, measured, timings, tracking_origin_s);
+            track(robot, solver, path, reference_torques, measured, timings, applied, tracking_origin_s);
         } catch (const std::exception& e) {
             control_error = std::current_exception();
             try {
@@ -464,7 +494,7 @@ int main(int argc, char** argv)
             }
         }
         if (!timings.empty()) {
-            writeTimings(timing_output, timings);
+            writeTimings(timing_output, timings, applied);
             std::cout << timings.size() << " MPC cycles: " << timing_output << '\n';
         }
         if (!measured.empty()) {
