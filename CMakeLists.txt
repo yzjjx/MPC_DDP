@@ -1,9 +1,19 @@
 cmake_minimum_required(VERSION 3.16)
 project(franka_single_shooting_ddp LANGUAGES CXX)
 
+# cmeel wheels install their C++ packages below Python's site-packages.
+if(NOT CMAKE_PREFIX_PATH AND "$ENV{CMAKE_PREFIX_PATH}" STREQUAL "" AND DEFINED ENV{CONDA_PREFIX})
+    file(GLOB cmeel_prefixes LIST_DIRECTORIES true
+        "$ENV{CONDA_PREFIX}/lib/python*/site-packages/cmeel.prefix")
+    # The reference Franka project uses this environment under the Conda base.
+    file(GLOB franka_cmeel_prefixes LIST_DIRECTORIES true
+        "$ENV{CONDA_PREFIX}/envs/franka_ddp_nmpc/lib/python*/site-packages/cmeel.prefix")
+    list(APPEND CMAKE_PREFIX_PATH ${cmeel_prefixes} "$ENV{CONDA_PREFIX}" ${franka_cmeel_prefixes})
+endif()
+
 find_package(Eigen3 REQUIRED CONFIG)
+find_package(crocoddyl 3.1 REQUIRED CONFIG)
 find_package(pinocchio REQUIRED CONFIG)
-find_package(crocoddyl 3.2.1 REQUIRED CONFIG)
 find_package(Franka REQUIRED CONFIG)
 find_package(Threads REQUIRED)
 

@@ -40,7 +40,7 @@ using Clock = std::chrono::steady_clock;
 using Milliseconds = std::chrono::duration<double, std::milli>;
 constexpr auto kMaxCommandAge = std::chrono::milliseconds(100);
 constexpr char kRobotIp[] = "172.16.0.2";
-constexpr char kDefaultTrajectory[] = "Traj_in/circle_R200_joint_poses_Franka_V100.txt";
+constexpr char kDefaultTrajectory[] = "Traj_in/circle_R200.txt";
 
 struct Sample {
     double time;
