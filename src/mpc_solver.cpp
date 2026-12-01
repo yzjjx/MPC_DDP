@@ -104,13 +104,10 @@ public:
         const JointVector torque = u;
         {
             const ScopedTimer timer(timing_.dynamics_jacobian);
-            const auto acceleration = dynamics_.accelerationJacobian(state.head<kStateDim>(), torque);
+            const auto jacobian = dynamics_.stepJacobian(state.head<kStateDim>(), torque);
             data->Fx.setZero();
-            data->Fx.topLeftCorner<kStateDim, kStateDim>().setIdentity();
-            data->Fx.block<kJoints, kJoints>(0, kJoints).diagonal().setConstant(kStep);
-            data->Fx.block<kJoints, kStateDim>(kJoints, 0) += kStep * acceleration.leftCols<kStateDim>();
-            data->Fu.setZero();
-            data->Fu.middleRows<kJoints>(kJoints) = kStep * acceleration.rightCols<kJoints>();
+            data->Fx.topLeftCorner<kStateDim, kStateDim>() = jacobian.leftCols<kStateDim>();
+            data->Fu.topRows<kStateDim>() = jacobian.rightCols<kJoints>();
             data->Fu.bottomRows<kJoints>().setIdentity();
         }
         const auto& jacobian = nonlcon_jacobian();

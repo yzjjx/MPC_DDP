@@ -1,6 +1,6 @@
 # Franka 单重打靶MPC：使用DDP求解器
 
-使用单重打靶法实现MPC控制器，使用Crocoddyl的DDP求解器，[Crocoddyl 3.2.1 DDP 源码](https://github.com/loco-3d/crocoddyl/blob/v3.2.1/src/core/solvers/ddp.cpp)，使用Pinocchio计算ABA，使用显式欧拉积分预测
+使用单重打靶法实现MPC控制器，使用Crocoddyl的DDP求解器，[Crocoddyl 3.2.1 DDP 源码](https://github.com/loco-3d/crocoddyl/blob/v3.2.1/src/core/solvers/ddp.cpp)，使用Pinocchio计算ABA，采用经典四阶 Runge–Kutta（RK4）积分预测
 
 初始定义2s预测时域，分为81个节点，也就是时间节点为80，一次预测2ms
 
